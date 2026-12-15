@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 
 import {
@@ -21,55 +21,103 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
+const DEBOUNCE_MS = 300;
+
 export function BuscadorProductos() {
   const [termino, setTermino] = useState("");
+  const [terminoMostrado, setTerminoMostrado] = useState("");
   const [resultados, setResultados] = useState<Producto[]>([]);
   const [buscado, setBuscado] = useState(false);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Búsqueda "mientras escribes": se dispara con cada cambio del término para
-  // que los resultados se sientan instantáneos.
-  useEffect(() => {
-    if (!termino) {
-      setResultados([]);
-      setBuscado(false);
-      setError(null);
-      return;
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const solicitudIdRef = useRef(0);
+
+  const cancelarPendientes = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
     }
-    setCargando(true);
-    setError(null);
-    buscarProductos(termino)
-      .then((productos) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  }, []);
+
+  const lanzarBusqueda = useCallback(
+    async (consulta: string) => {
+      cancelarPendientes();
+      const idActual = ++solicitudIdRef.current;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setCargando(true);
+      setError(null);
+
+      try {
+        const productos = await buscarProductos(consulta, {
+          signal: controller.signal,
+        });
+        if (idActual !== solicitudIdRef.current || controller.signal.aborted) {
+          return;
+        }
         setResultados(productos);
+        setTerminoMostrado(consulta);
         setBuscado(true);
-      })
-      .catch((err) => {
-        if (esErrorAborto(err)) return;
+      } catch (err) {
+        if (esErrorAborto(err) || idActual !== solicitudIdRef.current) {
+          return;
+        }
         setResultados([]);
         setBuscado(false);
         setError(formatearErrorApi(err));
-      })
-      .finally(() => {
-        setCargando(false);
-      });
-  }, [termino]);
+      } finally {
+        if (idActual === solicitudIdRef.current) {
+          setCargando(false);
+        }
+      }
+    },
+    [cancelarPendientes]
+  );
 
-  async function ejecutarBusqueda() {
-    setCargando(true);
-    setError(null);
-    try {
-      const productos = await buscarProductos(termino);
-      setResultados(productos);
-      setBuscado(true);
-    } catch (err) {
-      if (esErrorAborto(err)) return;
+  // Búsqueda con debounce (300 ms) y cancelación de peticiones obsoletas
+  // para evitar saturar la API y condiciones de carrera al teclear rápido.
+  useEffect(() => {
+    const limpio = termino.trim();
+    if (!limpio) {
+      cancelarPendientes();
+      solicitudIdRef.current++;
       setResultados([]);
+      setTerminoMostrado("");
       setBuscado(false);
-      setError(formatearErrorApi(err));
-    } finally {
       setCargando(false);
+      setError(null);
+      return;
     }
+
+    debounceTimerRef.current = setTimeout(() => {
+      void lanzarBusqueda(limpio);
+    }, DEBOUNCE_MS);
+
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [termino, cancelarPendientes, lanzarBusqueda]);
+
+  // Limpiar peticiones en vuelo al desmontar el componente.
+  useEffect(() => {
+    return () => {
+      cancelarPendientes();
+    };
+  }, [cancelarPendientes]);
+
+  function ejecutarBusqueda() {
+    void lanzarBusqueda(termino.trim());
   }
 
   return (
@@ -83,6 +131,7 @@ export function BuscadorProductos() {
       <CardContent className="space-y-6">
         <div className="flex gap-2">
           <Input
+            aria-label="Buscar productos por nombre"
             placeholder="Ej. mouse, teclado, monitor…"
             value={termino}
             onChange={(e) => setTermino(e.target.value)}
@@ -90,7 +139,12 @@ export function BuscadorProductos() {
               if (e.key === "Enter") ejecutarBusqueda();
             }}
           />
-          <Button onClick={ejecutarBusqueda} disabled={cargando}>
+          <Button
+            type="button"
+            aria-label="Buscar productos"
+            onClick={ejecutarBusqueda}
+            disabled={cargando}
+          >
             <Search className="h-4 w-4" />
           </Button>
         </div>
@@ -107,8 +161,14 @@ export function BuscadorProductos() {
         {buscado && !error && (
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              Resultados para <strong>{termino}</strong> — {resultados.length}{" "}
-              producto(s).
+              {terminoMostrado ? (
+                <>
+                  Resultados para <strong>{terminoMostrado}</strong> —{" "}
+                  {resultados.length} producto(s).
+                </>
+              ) : (
+                <>Catálogo completo — {resultados.length} producto(s).</>
+              )}
             </p>
 
             <div className="grid gap-3 sm:grid-cols-2">
