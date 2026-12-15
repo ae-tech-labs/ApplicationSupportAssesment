@@ -25,8 +25,9 @@ import {
 } from "@/components/ui/card";
 
 interface LineaForm {
+  id: number;
   productoId: number;
-  cantidad: number;
+  cantidad: string;
   precioUnitario: number;
 }
 
@@ -38,51 +39,110 @@ const CATALOGO: Record<number, { nombre: string; precio: number }> = {
   4: { nombre: 'Monitor 24"', precio: 180.0 },
 };
 
+function parseEnteroPositivo(valor: string): number | null {
+  const limpio = valor.trim();
+  if (!/^[1-9]\d*$/.test(limpio)) return null;
+  const numero = Number(limpio);
+  return Number.isSafeInteger(numero) && numero >= 1 ? numero : null;
+}
+
+function parsePorcentajeValido(valor: string): number | null {
+  const limpio = valor.trim();
+  if (limpio === "") return 0;
+  const numero = Number(limpio);
+  if (!Number.isFinite(numero) || numero < 0 || numero > 100) return null;
+  return numero;
+}
+
 export function CrearPedidoForm() {
   const [clienteId, setClienteId] = useState("1");
   const [codigoCupon, setCodigoCupon] = useState("");
   const [porcentajeCupon, setPorcentajeCupon] = useState("0");
   const [lineas, setLineas] = useState<LineaForm[]>([
-    { productoId: 2, cantidad: 1, precioUnitario: 49.9 },
+    { id: 1, productoId: 2, cantidad: "1", precioUnitario: 49.9 },
   ]);
   const [pedido, setPedido] = useState<Pedido | null>(null);
   const [enviando, setEnviando] = useState(false);
   const enviandoRef = useRef(false);
+  const nextLineaIdRef = useRef(2);
 
   function agregarLinea() {
-    setLineas([...lineas, { productoId: 1, cantidad: 1, precioUnitario: 25.0 }]);
+    const id = nextLineaIdRef.current++;
+    setLineas((prev) => [
+      ...prev,
+      { id, productoId: 1, cantidad: "1", precioUnitario: 25.0 },
+    ]);
   }
 
-  function eliminarLinea(index: number) {
-    setLineas(lineas.filter((_, i) => i !== index));
+  function eliminarLinea(id: number) {
+    setLineas((prev) => prev.filter((l) => l.id !== id));
   }
 
-  function actualizarLinea(index: number, productoId: number, cantidad: number) {
-    const copia = [...lineas];
-    copia[index] = {
-      productoId,
-      cantidad,
-      precioUnitario: CATALOGO[productoId]?.precio ?? 0,
-    };
-    setLineas(copia);
+  function actualizarProductoLinea(id: number, productoId: number) {
+    setLineas((prev) =>
+      prev.map((l) =>
+        l.id === id
+          ? {
+              ...l,
+              productoId,
+              precioUnitario: CATALOGO[productoId]?.precio ?? 0,
+            }
+          : l
+      )
+    );
   }
+
+  function actualizarCantidadLinea(id: number, cantidad: string) {
+    setLineas((prev) =>
+      prev.map((l) => (l.id === id ? { ...l, cantidad } : l))
+    );
+  }
+
+  const clienteIdValido = parseEnteroPositivo(clienteId);
+  const porcentajeValido = parsePorcentajeValido(porcentajeCupon);
+  const hayLineas = lineas.length > 0;
+  const todasCantidadesValidas =
+    hayLineas && lineas.every((l) => parseEnteroPositivo(l.cantidad) !== null);
+
+  const erroresValidacion: string[] = [];
+  if (clienteIdValido === null) {
+    erroresValidacion.push("Ingresa un ID de cliente entero positivo.");
+  }
+  if (!hayLineas) {
+    erroresValidacion.push("Agrega al menos una línea al pedido.");
+  } else if (!todasCantidadesValidas) {
+    erroresValidacion.push(
+      "Todas las líneas deben tener una cantidad entera mayor o igual a 1."
+    );
+  }
+  if (porcentajeValido === null) {
+    erroresValidacion.push(
+      "El porcentaje de descuento estimado debe estar entre 0 y 100."
+    );
+  }
+
+  const formularioValido = erroresValidacion.length === 0;
 
   const resumenEstimado = calcularResumenEstimado(
-    lineas,
-    Number(porcentajeCupon)
+    lineas.map((l) => ({
+      precioUnitario: l.precioUnitario,
+      cantidad: parseEnteroPositivo(l.cantidad) ?? 0,
+    })),
+    porcentajeValido ?? 0
   );
 
   async function enviar() {
+    if (!formularioValido || clienteIdValido === null) return;
     if (enviandoRef.current) return;
     enviandoRef.current = true;
     setEnviando(true);
     try {
       const creado = await crearPedido({
-        ClienteId: Number(clienteId),
-        CodigoCupon: codigoCupon || null,
+        ClienteId: clienteIdValido,
+        CodigoCupon: codigoCupon.trim() || null,
         Lineas: lineas.map((l) => ({
           ProductoId: l.productoId,
-          Cantidad: l.cantidad,
+          Cantidad: parseEnteroPositivo(l.cantidad) ?? 1,
         })),
       });
       setPedido(creado);
@@ -108,6 +168,11 @@ export function CrearPedidoForm() {
               <Label htmlFor="clienteId">Cliente (ID)</Label>
               <Input
                 id="clienteId"
+                type="number"
+                min={1}
+                step={1}
+                inputMode="numeric"
+                aria-invalid={clienteIdValido === null}
                 value={clienteId}
                 onChange={(e) => setClienteId(e.target.value)}
               />
@@ -128,61 +193,92 @@ export function CrearPedidoForm() {
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <Label>Líneas del pedido</Label>
-              <Button variant="outline" size="sm" onClick={agregarLinea}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={agregarLinea}
+              >
                 <Plus className="mr-1 h-4 w-4" /> Agregar línea
               </Button>
             </div>
 
-            {lineas.map((linea, index) => (
-              <div key={index} className="flex items-end gap-3">
-                <div className="flex-1 space-y-1">
-                  <span className="text-xs text-muted-foreground">Producto</span>
-                  <select
-                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                    value={linea.productoId}
-                    onChange={(e) =>
-                      actualizarLinea(
-                        index,
-                        Number(e.target.value),
-                        linea.cantidad
+            {lineas.map((linea, index) => {
+              const cantidadNum = parseEnteroPositivo(linea.cantidad);
+              const cantidadInvalida = cantidadNum === null;
+              return (
+                <div key={linea.id} className="flex items-end gap-3">
+                  <div className="flex-1 space-y-1">
+                    <Label
+                      htmlFor={`producto-${linea.id}`}
+                      className="text-xs text-muted-foreground"
+                    >
+                      Producto
+                    </Label>
+                    <select
+                      id={`producto-${linea.id}`}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                      value={linea.productoId}
+                      onChange={(e) =>
+                        actualizarProductoLinea(
+                          linea.id,
+                          Number(e.target.value)
+                        )
+                      }
+                    >
+                      {Object.entries(CATALOGO).map(([id, info]) => (
+                        <option key={id} value={id}>
+                          {info.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="w-24 space-y-1">
+                    <Label
+                      htmlFor={`cantidad-${linea.id}`}
+                      className="text-xs text-muted-foreground"
+                    >
+                      Cantidad
+                    </Label>
+                    <Input
+                      id={`cantidad-${linea.id}`}
+                      type="number"
+                      min={1}
+                      step={1}
+                      inputMode="numeric"
+                      aria-invalid={cantidadInvalida}
+                      className={
+                        cantidadInvalida
+                          ? "border-destructive focus-visible:ring-destructive"
+                          : undefined
+                      }
+                      value={linea.cantidad}
+                      onChange={(e) =>
+                        actualizarCantidadLinea(linea.id, e.target.value)
+                      }
+                    />
+                  </div>
+                  <div className="w-28 pb-2 text-right text-sm font-medium tabular-nums">
+                    {formatearMoneda(
+                      calcularSubtotalLinea(
+                        linea.precioUnitario,
+                        cantidadNum ?? 0
                       )
-                    }
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    disabled={lineas.length <= 1}
+                    aria-label={`Eliminar línea ${index + 1}`}
+                    onClick={() => eliminarLinea(linea.id)}
                   >
-                    {Object.entries(CATALOGO).map(([id, info]) => (
-                      <option key={id} value={id}>
-                        {info.nombre}
-                      </option>
-                    ))}
-                  </select>
+                    <Trash2 className="h-4 w-4 text-destructive" />
+                  </Button>
                 </div>
-                <div className="w-24 space-y-1">
-                  <span className="text-xs text-muted-foreground">Cantidad</span>
-                  <Input
-                    type="number"
-                    value={linea.cantidad}
-                    onChange={(e) =>
-                      actualizarLinea(
-                        index,
-                        linea.productoId,
-                        parseInt(e.target.value)
-                      )
-                    }
-                  />
-                </div>
-                <div className="w-28 pb-2 text-right text-sm font-medium tabular-nums">
-                  {formatearMoneda(
-                    calcularSubtotalLinea(linea.precioUnitario, linea.cantidad)
-                  )}
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => eliminarLinea(index)}
-                >
-                  <Trash2 className="h-4 w-4 text-destructive" />
-                </Button>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <Separator />
@@ -195,16 +291,31 @@ export function CrearPedidoForm() {
               <Input
                 id="porcentaje"
                 type="number"
+                min={0}
+                max={100}
+                step={1}
+                aria-invalid={porcentajeValido === null}
                 value={porcentajeCupon}
                 onChange={(e) => setPorcentajeCupon(e.target.value)}
               />
             </div>
           </div>
 
+          {!formularioValido && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            >
+              {erroresValidacion.map((err) => (
+                <p key={err}>{err}</p>
+              ))}
+            </div>
+          )}
+
           <Button
             type="button"
             onClick={enviar}
-            disabled={enviando}
+            disabled={enviando || !formularioValido}
             aria-busy={enviando}
           >
             {enviando ? "Confirmando y cobrando…" : "Confirmar y cobrar pedido"}
