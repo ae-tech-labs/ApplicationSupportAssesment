@@ -15,17 +15,20 @@ public class PedidoService
     private readonly InventarioService _inventario;
     private readonly IPasarelaPagoService _pasarela;
     private readonly ILogger<PedidoService> _logger;
+    private readonly TimeProvider _timeProvider;
 
     public PedidoService(
         ITiendaDbContext db,
         InventarioService inventario,
         IPasarelaPagoService pasarela,
-        ILogger<PedidoService>? logger = null)
+        ILogger<PedidoService>? logger = null,
+        TimeProvider? timeProvider = null)
     {
         _db = db;
         _inventario = inventario;
         _pasarela = pasarela;
         _logger = logger ?? NullLogger<PedidoService>.Instance;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public Pedido CrearPedido(CrearPedidoDto dto)
@@ -34,10 +37,12 @@ public class PedidoService
         if (cliente == null)
             throw new InvalidOperationException("Cliente no encontrado.");
 
+        var ahoraUtc = _timeProvider.GetUtcNow().UtcDateTime;
+
         var pedido = new Pedido
         {
             ClienteId = cliente.Id,
-            FechaUtc = DateTime.UtcNow,
+            FechaUtc = ahoraUtc,
             CodigoCupon = dto.CodigoCupon,
             Estado = EstadoPedido.Pendiente
         };
@@ -77,22 +82,30 @@ public class PedidoService
                     $"Stock insuficiente para el producto {item.Producto.Nombre}.");
         }
 
+        subtotal = Math.Round(subtotal, 2, MidpointRounding.AwayFromZero);
+
         // 2) Aplicar cupón (si viene)
         decimal descuento = 0m;
         if (!string.IsNullOrWhiteSpace(dto.CodigoCupon))
         {
             var cupon = _db.Cupones.FirstOrDefault(c => c.Codigo == dto.CodigoCupon);
 
-            // Validar vigencia del cupón
-            if (cupon.FechaExpiracionUtc >= DateTime.Now && cupon.Activo)
+            // Validar vigencia del cupón siempre en UTC (FechaExpiracionUtc está en UTC).
+            if (cupon.FechaExpiracionUtc >= ahoraUtc && cupon.Activo)
             {
-                descuento = subtotal * (cupon.PorcentajeDescuento / 100m);
+                descuento = Math.Round(
+                    subtotal * (cupon.PorcentajeDescuento / 100m),
+                    2,
+                    MidpointRounding.AwayFromZero);
+                if (descuento > subtotal)
+                    descuento = subtotal;
             }
         }
 
-        // 3) Calcular impuesto y total
-        decimal impuesto = subtotal * TasaImpuesto;
-        decimal total = subtotal - descuento + impuesto;
+        // 3) Calcular impuesto sobre base imponible (subtotal - descuento) y total al centavo
+        decimal baseImponible = subtotal - descuento;
+        decimal impuesto = Math.Round(baseImponible * TasaImpuesto, 2, MidpointRounding.AwayFromZero);
+        decimal total = Math.Round(baseImponible + impuesto, 2, MidpointRounding.AwayFromZero);
 
         pedido.Subtotal = subtotal;
         pedido.Descuento = descuento;

@@ -115,8 +115,9 @@ public class FixesEsperadosTests
 
     // ====================================================================
     // TICK-202 — El impuesto debe calcularse sobre (subtotal - descuento)
+    //            y la vigencia del cupón debe evaluarse en UTC
     // ====================================================================
-    [Fact(Skip = "Esperando fix de TICK-202: el impuesto debe gravarse sobre (subtotal - descuento), no sobre el subtotal.")]
+    [Fact]
     public void TICK202_Impuesto_SeCalculaSobreSubtotalConDescuento()
     {
         using var db = NuevaBdEnMemoria();
@@ -138,6 +139,74 @@ public class FixesEsperadosTests
         pedido.Descuento.Should().Be(10m);
         pedido.Impuesto.Should().Be(11.70m);   // bug actual: 13.00
         pedido.Total.Should().Be(101.70m);      // bug actual: 103.00
+    }
+
+    [Fact]
+    public void TICK202_CalculoMonetario_RedondeaAlCentavo()
+    {
+        using var db = NuevaBdEnMemoria();
+        db.Clientes.Add(new Cliente { Id = 1, Nombre = "Ana", Email = "ana@example.com" });
+        db.Productos.Add(new Producto { Id = 2, Nombre = "Teclado Mecánico", Precio = 49.90m, Stock = 5, Activo = true });
+        db.Cupones.Add(new Cupon { Id = 1, Codigo = "BIENVENIDA10", PorcentajeDescuento = 10m,
+            FechaExpiracionUtc = DateTime.UtcNow.AddDays(30), Activo = true });
+        db.SaveChanges();
+
+        var pedido = NuevoServicio(db, new PasarelaAprueba()).CrearPedido(new CrearPedidoDto
+        {
+            ClienteId = 1,
+            CodigoCupon = "BIENVENIDA10",
+            Lineas = { new LineaPedidoDto { ProductoId = 2, Cantidad = 1 } }
+        });
+
+        // subtotal 49.90 · descuento 4.99 · base 44.91 · IVA 5.8383 -> 5.84 · total 50.75
+        pedido.Subtotal.Should().Be(49.90m);
+        pedido.Descuento.Should().Be(4.99m);
+        pedido.Impuesto.Should().Be(5.84m);
+        pedido.Total.Should().Be(50.75m);
+    }
+
+    [Fact]
+    public void TICK202_VigenciaCupon_EvaluaEnUtcSinDependerDeHoraLocal()
+    {
+        using var db = NuevaBdEnMemoria();
+        var ahoraFijoUtc = new DateTimeOffset(2026, 6, 2, 18, 0, 0, TimeSpan.Zero);
+        db.Clientes.Add(new Cliente { Id = 1, Nombre = "Ana", Email = "ana@example.com" });
+        db.Productos.Add(new Producto { Id = 1, Nombre = "Producto", Precio = 100m, Stock = 10, Activo = true });
+        db.Cupones.AddRange(
+            new Cupon { Id = 1, Codigo = "RECIEN_EXPIRADO", PorcentajeDescuento = 10m,
+                FechaExpiracionUtc = ahoraFijoUtc.UtcDateTime.AddMinutes(-1), Activo = true },
+            new Cupon { Id = 2, Codigo = "AUN_VIGENTE", PorcentajeDescuento = 10m,
+                FechaExpiracionUtc = ahoraFijoUtc.UtcDateTime.AddMinutes(1), Activo = true }
+        );
+        db.SaveChanges();
+
+        var servicio = new PedidoService(
+            db,
+            new InventarioService(db),
+            new PasarelaAprueba(),
+            timeProvider: new RelojFijoProvider(ahoraFijoUtc));
+
+        var pedidoExpirado = servicio.CrearPedido(new CrearPedidoDto
+        {
+            ClienteId = 1,
+            CodigoCupon = "RECIEN_EXPIRADO",
+            Lineas = { new LineaPedidoDto { ProductoId = 1, Cantidad = 1 } }
+        });
+
+        var pedidoVigente = servicio.CrearPedido(new CrearPedidoDto
+        {
+            ClienteId = 1,
+            CodigoCupon = "AUN_VIGENTE",
+            Lineas = { new LineaPedidoDto { ProductoId = 1, Cantidad = 1 } }
+        });
+
+        pedidoExpirado.Descuento.Should().Be(0m);
+        pedidoExpirado.Impuesto.Should().Be(13.00m);
+        pedidoExpirado.Total.Should().Be(113.00m);
+
+        pedidoVigente.Descuento.Should().Be(10.00m);
+        pedidoVigente.Impuesto.Should().Be(11.70m);
+        pedidoVigente.Total.Should().Be(101.70m);
     }
 
     // ====================================================================
@@ -315,5 +384,12 @@ public class FixesEsperadosTests
     {
         public ResultadoCobro Cobrar(decimal monto, string descripcion)
             => new() { Aprobado = true, Referencia = null };
+    }
+
+    private sealed class RelojFijoProvider : TimeProvider
+    {
+        private readonly DateTimeOffset _ahoraUtc;
+        public RelojFijoProvider(DateTimeOffset ahoraUtc) => _ahoraUtc = ahoraUtc;
+        public override DateTimeOffset GetUtcNow() => _ahoraUtc;
     }
 }

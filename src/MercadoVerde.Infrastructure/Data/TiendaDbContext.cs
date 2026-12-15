@@ -66,7 +66,16 @@ public class TiendaDbContext : DbContext, ITiendaDbContext
             entity.Property(p => p.Precio).HasColumnType("decimal(18,2)");
             entity.ToTable(t => t.HasCheckConstraint("CK_Productos_Stock_NoNegativo", "\"Stock\" >= 0"));
         });
-        modelBuilder.Entity<Pedido>().Property(p => p.Total).HasColumnType("decimal(18,2)");
+        modelBuilder.Entity<Pedido>(entity =>
+        {
+            entity.Property(p => p.Subtotal).HasColumnType("decimal(18,2)");
+            entity.Property(p => p.Descuento).HasColumnType("decimal(18,2)");
+            entity.Property(p => p.Impuesto).HasColumnType("decimal(18,2)");
+            entity.Property(p => p.Total).HasColumnType("decimal(18,2)");
+        });
+        modelBuilder.Entity<LineaPedido>()
+            .Property(l => l.PrecioUnitario)
+            .HasColumnType("decimal(18,2)");
         base.OnModelCreating(modelBuilder);
     }
 }
