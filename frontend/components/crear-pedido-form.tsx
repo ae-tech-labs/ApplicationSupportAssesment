@@ -4,7 +4,12 @@ import { useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
 import { crearPedido } from "@/lib/api";
-import { calcularTotalEstimado, formatearMoneda } from "@/lib/money";
+import {
+  calcularResumenEstimado,
+  calcularSubtotalLinea,
+  formatearMoneda,
+  TOPE_MAXIMO_DESCUENTO,
+} from "@/lib/money";
 import type { Pedido } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -62,7 +67,7 @@ export function CrearPedidoForm() {
     setLineas(copia);
   }
 
-  const totalEstimado = calcularTotalEstimado(
+  const resumenEstimado = calcularResumenEstimado(
     lineas,
     Number(porcentajeCupon)
   );
@@ -164,8 +169,10 @@ export function CrearPedidoForm() {
                     }
                   />
                 </div>
-                <div className="w-28 pb-2 text-right text-sm">
-                  {linea.precioUnitario * linea.cantidad}
+                <div className="w-28 pb-2 text-right text-sm font-medium tabular-nums">
+                  {formatearMoneda(
+                    calcularSubtotalLinea(linea.precioUnitario, linea.cantidad)
+                  )}
                 </div>
                 <Button
                   variant="ghost"
@@ -213,10 +220,29 @@ export function CrearPedidoForm() {
               Cálculo local para confirmar el monto con el cliente.
             </CardDescription>
           </CardHeader>
-          <CardContent>
-            <div className="flex items-center justify-between text-lg font-semibold">
+          <CardContent className="space-y-2 text-sm">
+            <Row
+              label="Subtotal"
+              value={formatearMoneda(resumenEstimado.subtotal)}
+            />
+            <Row
+              label="Descuento"
+              value={formatearMoneda(resumenEstimado.descuento)}
+            />
+            {resumenEstimado.topeAplicado && (
+              <p className="text-xs text-amber-600">
+                Tope máximo de {formatearMoneda(TOPE_MAXIMO_DESCUENTO)} aplicado
+                (calculado: {formatearMoneda(resumenEstimado.descuentoCalculado)}).
+              </p>
+            )}
+            <Row
+              label="Impuesto (13%)"
+              value={formatearMoneda(resumenEstimado.impuesto)}
+            />
+            <Separator />
+            <div className="flex items-center justify-between pt-1 text-lg font-semibold">
               <span>Total estimado</span>
-              <span>{formatearMoneda(totalEstimado)}</span>
+              <span>{formatearMoneda(resumenEstimado.total)}</span>
             </div>
           </CardContent>
         </Card>
@@ -230,6 +256,11 @@ export function CrearPedidoForm() {
             <CardContent className="space-y-2 text-sm">
               <Row label="Subtotal" value={formatearMoneda(pedido.Subtotal)} />
               <Row label="Descuento" value={formatearMoneda(pedido.Descuento)} />
+              {pedido.ObservacionDescuento && (
+                <p className="text-xs text-amber-600">
+                  {pedido.ObservacionDescuento}
+                </p>
+              )}
               <Row label="Impuesto" value={formatearMoneda(pedido.Impuesto)} />
               <Separator />
               <Row
@@ -237,6 +268,9 @@ export function CrearPedidoForm() {
                 value={formatearMoneda(pedido.Total)}
                 bold
               />
+              {pedido.ReferenciaPago && (
+                <Row label="Referencia" value={pedido.ReferenciaPago} />
+              )}
               <div className="pt-2">
                 <Badge
                   variant={
@@ -245,7 +279,7 @@ export function CrearPedidoForm() {
                       : "warning"
                   }
                 >
-                  {String(pedido.Estado)}
+                  {formatearEstadoPedido(pedido.Estado)}
                 </Badge>
               </div>
             </CardContent>
@@ -254,6 +288,25 @@ export function CrearPedidoForm() {
       </div>
     </div>
   );
+}
+
+function formatearEstadoPedido(estado: Pedido["Estado"]): string {
+  switch (estado) {
+    case 0:
+    case "Pendiente":
+      return "Pendiente";
+    case 1:
+    case "Pagado":
+      return "Pagado";
+    case 2:
+    case "Rechazado":
+      return "Rechazado";
+    case 3:
+    case "Cancelado":
+      return "Cancelado";
+    default:
+      return String(estado);
+  }
 }
 
 function Row({
