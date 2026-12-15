@@ -44,11 +44,20 @@ public class PedidoService
 
         // 1) Construir líneas y subtotal
         decimal subtotal = 0m;
+        var cantidadesPorProducto = new Dictionary<int, (Producto Producto, int CantidadTotal)>();
         foreach (var l in dto.Lineas)
         {
+            if (l.Cantidad <= 0)
+                throw new InvalidOperationException($"Cantidad inválida ({l.Cantidad}) para el producto {l.ProductoId}.");
+
             var producto = _db.Productos.FirstOrDefault(p => p.Id == l.ProductoId);
             if (producto == null)
                 throw new InvalidOperationException($"Producto {l.ProductoId} no existe.");
+
+            if (cantidadesPorProducto.TryGetValue(producto.Id, out var acumulado))
+                cantidadesPorProducto[producto.Id] = (producto, acumulado.CantidadTotal + l.Cantidad);
+            else
+                cantidadesPorProducto[producto.Id] = (producto, l.Cantidad);
 
             var linea = new LineaPedido
             {
@@ -58,6 +67,14 @@ public class PedidoService
             };
             pedido.Lineas.Add(linea);
             subtotal += producto.Precio * l.Cantidad;
+        }
+
+        // Pre-validación de stock antes de intentar el cobro en pasarela
+        foreach (var (_, item) in cantidadesPorProducto)
+        {
+            if (item.Producto.Stock < item.CantidadTotal)
+                throw new InvalidOperationException(
+                    $"Stock insuficiente para el producto {item.Producto.Nombre}.");
         }
 
         // 2) Aplicar cupón (si viene)
@@ -116,17 +133,38 @@ public class PedidoService
                 cliente.Id, total, pedido.Estado);
         }
 
-        // 5) Descontar inventario y generar comprobante solo cuando el cobro fue confirmado
+        // 5) Descontar inventario, emitir comprobante y persistir atómicamente si el cobro fue confirmado
         if (pedido.Estado == EstadoPedido.Pagado)
         {
-            foreach (var linea in pedido.Lineas)
-                _inventario.DescontarStock(linea.ProductoId, linea.Cantidad);
+            using var tx = _db.IniciarTransaccionSiAplica();
+            try
+            {
+                // Ordenar por ProductoId para prevenir deadlocks entre pedidos concurrentes.
+                foreach (var item in cantidadesPorProducto.OrderBy(kvp => kvp.Key))
+                    _inventario.DescontarStock(item.Key, item.Value.CantidadTotal);
 
-            // 6) Generar el comprobante de confirmación que se envía por correo al cliente.
-            GenerarLineaComprobante(pedido);
+                // 6) Generar el comprobante de confirmación que se envía por correo al cliente.
+                GenerarLineaComprobante(pedido);
+
+                // 7) Persistir el pedido
+                _db.Pedidos.Add(pedido);
+                _db.SaveChanges();
+
+                tx?.Commit();
+                return pedido;
+            }
+            catch (Exception ex)
+            {
+                tx?.Rollback();
+                _logger.LogCritical(
+                    ex,
+                    "Fallo al confirmar inventario/persistencia tras cobro aprobado (ref={ReferenciaPago}, cliente={ClienteId}, monto={Monto}). Requiere revisión/reembolso.",
+                    pedido.ReferenciaPago, cliente.Id, total);
+                throw;
+            }
         }
 
-        // 7) Persistir el pedido
+        // 7) Persistir el pedido no pagado (Pendiente / Rechazado)
         _db.Pedidos.Add(pedido);
         _db.SaveChanges();
 

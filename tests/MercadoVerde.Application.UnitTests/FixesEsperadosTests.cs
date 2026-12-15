@@ -31,6 +31,89 @@ public class FixesEsperadosTests
         => new(db, new InventarioService(db), pasarela);
 
     // ====================================================================
+    // TICK-201 — Descuento de stock atómico bajo concurrencia (nunca negativo)
+    // ====================================================================
+    [Fact]
+    public async Task TICK201_DescontarStockConcurrente_NuncaDejaStockNegativo()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"mv-tick201-{Guid.NewGuid():N}.db");
+        var connString = $"Data Source={dbPath}";
+
+        try
+        {
+            var options = new DbContextOptionsBuilder<TiendaDbContext>()
+                .UseSqlite(connString)
+                .Options;
+
+            using (var setupDb = new TiendaDbContext(options))
+            {
+                setupDb.Database.EnsureCreated();
+                setupDb.Productos.Add(new Producto
+                {
+                    Id = 4,
+                    Nombre = "Monitor 24\"",
+                    Precio = 180m,
+                    Stock = 1,
+                    Activo = true
+                });
+                setupDb.SaveChanges();
+            }
+
+            const int solicitudesConcurrentes = 6;
+            using var barrera = new Barrier(solicitudesConcurrentes);
+            var exitosos = 0;
+            var rechazados = 0;
+
+            var tareas = Enumerable.Range(0, solicitudesConcurrentes).Select(_ => Task.Run(() =>
+            {
+                using var db = new TiendaDbContext(options);
+                var inventario = new InventarioService(db);
+
+                barrera.SignalAndWait();
+                try
+                {
+                    inventario.DescontarStock(4, 1);
+                    Interlocked.Increment(ref exitosos);
+                }
+                catch (InvalidOperationException)
+                {
+                    Interlocked.Increment(ref rechazados);
+                }
+            }));
+
+            await Task.WhenAll(tareas);
+
+            exitosos.Should().Be(1);
+            rechazados.Should().Be(solicitudesConcurrentes - 1);
+
+            using var verifyDb = new TiendaDbContext(options);
+            verifyDb.Productos.Single(p => p.Id == 4).Stock.Should().Be(0);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    [Fact]
+    public void TICK201_DescontarStock_RechazaCantidadInvalida()
+    {
+        using var db = NuevaBdEnMemoria();
+        db.Productos.Add(new Producto { Id = 1, Nombre = "Monitor", Precio = 180m, Stock = 2, Activo = true });
+        db.SaveChanges();
+
+        var inventario = new InventarioService(db);
+
+        var conCero = () => inventario.DescontarStock(1, 0);
+        var conNegativo = () => inventario.DescontarStock(1, -2);
+
+        conCero.Should().Throw<ArgumentOutOfRangeException>();
+        conNegativo.Should().Throw<ArgumentOutOfRangeException>();
+        db.Productos.Single(p => p.Id == 1).Stock.Should().Be(2);
+    }
+
+    // ====================================================================
     // TICK-202 — El impuesto debe calcularse sobre (subtotal - descuento)
     // ====================================================================
     [Fact(Skip = "Esperando fix de TICK-202: el impuesto debe gravarse sobre (subtotal - descuento), no sobre el subtotal.")]

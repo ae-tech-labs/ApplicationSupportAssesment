@@ -1,4 +1,5 @@
 using System.Linq;
+using Microsoft.EntityFrameworkCore;
 using MercadoVerde.Application.Abstractions;
 
 namespace MercadoVerde.Application.Services;
@@ -12,20 +13,24 @@ public class InventarioService
         _db = db;
     }
 
-    // Descuenta 'cantidad' unidades del stock del producto.
+    // Descuenta 'cantidad' unidades del stock del producto de forma atómica.
     // Este método es invocado al confirmar cada pedido.
     public void DescontarStock(int productoId, int cantidad)
     {
-        var producto = _db.Productos.FirstOrDefault(p => p.Id == productoId);
+        if (cantidad <= 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(cantidad),
+                "La cantidad a descontar debe ser mayor que cero.");
+
+        var filasAfectadas = _db.DescontarStockAtomico(productoId, cantidad);
+        if (filasAfectadas > 0)
+            return;
+
+        var producto = _db.Productos.AsNoTracking().FirstOrDefault(p => p.Id == productoId);
         if (producto == null)
             throw new InvalidOperationException($"Producto {productoId} no existe.");
 
-        // Se lee el stock, se valida y luego se actualiza.
-        if (producto.Stock < cantidad)
-            throw new InvalidOperationException(
-                $"Stock insuficiente para el producto {producto.Nombre}.");
-
-        producto.Stock = producto.Stock - cantidad;
-        _db.SaveChanges();
+        throw new InvalidOperationException(
+            $"Stock insuficiente para el producto {producto.Nombre}.");
     }
 }

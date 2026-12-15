@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using MercadoVerde.Domain;
 
 namespace MercadoVerde.Application.Abstractions;
@@ -17,4 +18,17 @@ public interface ITiendaDbContext
     DbSet<LineaPedido> LineasPedido { get; }
 
     int SaveChanges();
+
+    /// <summary>
+    /// Descuenta de forma atómica <paramref name="cantidad"/> unidades del stock si hay
+    /// disponibilidad. Devuelve el número de registros afectados (1 si se descontó, 0 si
+    /// el producto no existe o no tiene stock suficiente).
+    /// </summary>
+    int DescontarStockAtomico(int productoId, int cantidad);
+
+    /// <summary>
+    /// Inicia una transacción de base de datos si el proveedor la soporta y no hay una activa.
+    /// Devuelve <c>null</c> para proveedores no transaccionales (p. ej. InMemory en tests).
+    /// </summary>
+    IDbContextTransaction? IniciarTransaccionSiAplica();
 }

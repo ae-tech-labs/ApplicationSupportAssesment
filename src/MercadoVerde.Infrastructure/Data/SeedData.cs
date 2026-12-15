@@ -14,6 +14,18 @@ public static class SeedData
         {
             db.Database.ExecuteSqlRaw(
                 "ALTER TABLE \"Pedidos\" ADD COLUMN IF NOT EXISTS \"ReferenciaPago\" text;");
+            db.Database.ExecuteSqlRaw(
+                """
+                DO $$
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_constraint WHERE conname = 'CK_Productos_Stock_NoNegativo'
+                    ) THEN
+                        ALTER TABLE "Productos"
+                            ADD CONSTRAINT "CK_Productos_Stock_NoNegativo" CHECK ("Stock" >= 0) NOT VALID;
+                    END IF;
+                END $$;
+                """);
         }
 
         if (db.Productos.Any()) return;
