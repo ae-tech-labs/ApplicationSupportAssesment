@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
-import { crearPedido } from "@/lib/api";
+import { crearPedido, formatearErrorApi } from "@/lib/api";
 import {
   calcularResumenEstimado,
   calcularSubtotalLinea,
@@ -62,6 +62,7 @@ export function CrearPedidoForm() {
     { id: 1, productoId: 2, cantidad: "1", precioUnitario: 49.9 },
   ]);
   const [pedido, setPedido] = useState<Pedido | null>(null);
+  const [errorApi, setErrorApi] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const enviandoRef = useRef(false);
   const nextLineaIdRef = useRef(2);
@@ -136,6 +137,7 @@ export function CrearPedidoForm() {
     if (enviandoRef.current) return;
     enviandoRef.current = true;
     setEnviando(true);
+    setErrorApi(null);
     try {
       const creado = await crearPedido({
         ClienteId: clienteIdValido,
@@ -146,6 +148,9 @@ export function CrearPedidoForm() {
         })),
       });
       setPedido(creado);
+    } catch (err) {
+      setPedido(null);
+      setErrorApi(formatearErrorApi(err));
     } finally {
       enviandoRef.current = false;
       setEnviando(false);
@@ -309,6 +314,15 @@ export function CrearPedidoForm() {
               {erroresValidacion.map((err) => (
                 <p key={err}>{err}</p>
               ))}
+            </div>
+          )}
+
+          {errorApi && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            >
+              {errorApi}
             </div>
           )}
 

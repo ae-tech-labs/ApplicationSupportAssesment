@@ -3,7 +3,11 @@
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 
-import { buscarProductos } from "@/lib/api";
+import {
+  buscarProductos,
+  esErrorAborto,
+  formatearErrorApi,
+} from "@/lib/api";
 import { formatearMoneda } from "@/lib/money";
 import type { Producto } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -22,6 +26,7 @@ export function BuscadorProductos() {
   const [resultados, setResultados] = useState<Producto[]>([]);
   const [buscado, setBuscado] = useState(false);
   const [cargando, setCargando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // Búsqueda "mientras escribes": se dispara con cada cambio del término para
   // que los resultados se sientan instantáneos.
@@ -29,22 +34,42 @@ export function BuscadorProductos() {
     if (!termino) {
       setResultados([]);
       setBuscado(false);
+      setError(null);
       return;
     }
     setCargando(true);
-    buscarProductos(termino).then((productos) => {
-      setResultados(productos);
-      setBuscado(true);
-      setCargando(false);
-    });
+    setError(null);
+    buscarProductos(termino)
+      .then((productos) => {
+        setResultados(productos);
+        setBuscado(true);
+      })
+      .catch((err) => {
+        if (esErrorAborto(err)) return;
+        setResultados([]);
+        setBuscado(false);
+        setError(formatearErrorApi(err));
+      })
+      .finally(() => {
+        setCargando(false);
+      });
   }, [termino]);
 
   async function ejecutarBusqueda() {
     setCargando(true);
-    const productos = await buscarProductos(termino);
-    setResultados(productos);
-    setBuscado(true);
-    setCargando(false);
+    setError(null);
+    try {
+      const productos = await buscarProductos(termino);
+      setResultados(productos);
+      setBuscado(true);
+    } catch (err) {
+      if (esErrorAborto(err)) return;
+      setResultados([]);
+      setBuscado(false);
+      setError(formatearErrorApi(err));
+    } finally {
+      setCargando(false);
+    }
   }
 
   return (
@@ -70,7 +95,16 @@ export function BuscadorProductos() {
           </Button>
         </div>
 
-        {buscado && (
+        {error && (
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            {error}
+          </div>
+        )}
+
+        {buscado && !error && (
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
               Resultados para <strong>{termino}</strong> — {resultados.length}{" "}

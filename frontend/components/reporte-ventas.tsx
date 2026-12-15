@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { obtenerReporteVentas } from "@/lib/api";
+import { formatearErrorApi, obtenerReporteVentas } from "@/lib/api";
 import { formatearMoneda } from "@/lib/money";
 import type { FilaReporte } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -29,12 +29,23 @@ export function ReporteVentas() {
   const [hasta, setHasta] = useState("2026-06-02");
   const [filas, setFilas] = useState<FilaReporte[]>([]);
   const [cargando, setCargando] = useState(false);
+  const [consultado, setConsultado] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function generar() {
     setCargando(true);
-    const data = await obtenerReporteVentas(desde, hasta);
-    setFilas(data);
-    setCargando(false);
+    setError(null);
+    try {
+      const data = await obtenerReporteVentas(desde, hasta);
+      setFilas(data);
+      setConsultado(true);
+    } catch (err) {
+      setFilas([]);
+      setConsultado(false);
+      setError(formatearErrorApi(err));
+    } finally {
+      setCargando(false);
+    }
   }
 
   // Total general de todas las ventas del rango.
@@ -73,6 +84,21 @@ export function ReporteVentas() {
             {cargando ? "Generando…" : "Generar reporte"}
           </Button>
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            {error}
+          </div>
+        )}
+
+        {consultado && !error && filas.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            No se encontraron pedidos en el rango seleccionado.
+          </p>
+        )}
 
         {filas.length > 0 && (
           <>
