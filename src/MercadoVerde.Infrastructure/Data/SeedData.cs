@@ -1,4 +1,5 @@
 using System.Linq;
+using Microsoft.EntityFrameworkCore;
 using MercadoVerde.Domain;
 
 namespace MercadoVerde.Infrastructure.Data;
@@ -8,6 +9,13 @@ public static class SeedData
     public static void Inicializar(TiendaDbContext db)
     {
         db.Database.EnsureCreated();
+
+        if (db.Database.IsNpgsql())
+        {
+            db.Database.ExecuteSqlRaw(
+                "ALTER TABLE \"Pedidos\" ADD COLUMN IF NOT EXISTS \"ReferenciaPago\" text;");
+        }
+
         if (db.Productos.Any()) return;
 
         db.Productos.AddRange(

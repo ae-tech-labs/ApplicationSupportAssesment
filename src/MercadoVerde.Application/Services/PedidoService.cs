@@ -1,4 +1,6 @@
 using System.Linq;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using MercadoVerde.Application.Abstractions;
 using MercadoVerde.Application.Dtos;
 using MercadoVerde.Domain;
@@ -12,12 +14,18 @@ public class PedidoService
     private readonly ITiendaDbContext _db;
     private readonly InventarioService _inventario;
     private readonly IPasarelaPagoService _pasarela;
+    private readonly ILogger<PedidoService> _logger;
 
-    public PedidoService(ITiendaDbContext db, InventarioService inventario, IPasarelaPagoService pasarela)
+    public PedidoService(
+        ITiendaDbContext db,
+        InventarioService inventario,
+        IPasarelaPagoService pasarela,
+        ILogger<PedidoService>? logger = null)
     {
         _db = db;
         _inventario = inventario;
         _pasarela = pasarela;
+        _logger = logger ?? NullLogger<PedidoService>.Instance;
     }
 
     public Pedido CrearPedido(CrearPedidoDto dto)
@@ -78,23 +86,45 @@ public class PedidoService
         try
         {
             var resultado = _pasarela.Cobrar(total, $"Pedido cliente {cliente.Nombre}");
-            if (resultado.Aprobado)
+            if (resultado.Aprobado && !string.IsNullOrWhiteSpace(resultado.Referencia))
+            {
                 pedido.Estado = EstadoPedido.Pagado;
+                pedido.ReferenciaPago = resultado.Referencia;
+            }
+            else if (resultado.Aprobado)
+            {
+                pedido.Estado = EstadoPedido.Pendiente;
+                _logger.LogWarning(
+                    "La pasarela aprobó el cobro para cliente {ClienteId} (monto {Monto}) sin devolver referencia; el pedido queda en estado {Estado}.",
+                    cliente.Id, total, pedido.Estado);
+            }
             else
+            {
                 pedido.Estado = EstadoPedido.Rechazado;
+                _logger.LogInformation(
+                    "Cobro rechazado por la pasarela para cliente {ClienteId} (monto {Monto}). Motivo: {Motivo}.",
+                    cliente.Id, total, resultado.MotivoRechazo);
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            // El cobro falló por indisponibilidad del proveedor.
-            pedido.Estado = EstadoPedido.Pagado;
+            // El cobro falló por indisponibilidad del proveedor: nunca marcar como Pagado.
+            pedido.Estado = EstadoPedido.Pendiente;
+            _logger.LogError(
+                ex,
+                "Error de comunicación con la pasarela de pago para cliente {ClienteId} (monto {Monto}). El pedido queda en estado {Estado}.",
+                cliente.Id, total, pedido.Estado);
         }
 
-        // 5) Descontar inventario
-        foreach (var linea in pedido.Lineas)
-            _inventario.DescontarStock(linea.ProductoId, linea.Cantidad);
+        // 5) Descontar inventario y generar comprobante solo cuando el cobro fue confirmado
+        if (pedido.Estado == EstadoPedido.Pagado)
+        {
+            foreach (var linea in pedido.Lineas)
+                _inventario.DescontarStock(linea.ProductoId, linea.Cantidad);
 
-        // 6) Generar el comprobante de confirmación que se envía por correo al cliente.
-        GenerarLineaComprobante(pedido);
+            // 6) Generar el comprobante de confirmación que se envía por correo al cliente.
+            GenerarLineaComprobante(pedido);
+        }
 
         // 7) Persistir el pedido
         _db.Pedidos.Add(pedido);

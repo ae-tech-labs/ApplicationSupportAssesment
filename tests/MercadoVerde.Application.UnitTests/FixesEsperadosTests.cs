@@ -83,7 +83,7 @@ public class FixesEsperadosTests
     // ====================================================================
     // TICK-205 — Si el cobro falla, el pedido NO puede quedar "Pagado"
     // ====================================================================
-    [Fact(Skip = "Esperando fix de TICK-205: si la pasarela falla/cae, el pedido no debe marcarse como Pagado.")]
+    [Fact]
     public void TICK205_CobroQueFalla_NoDejaPedidoPagado()
     {
         using var db = NuevaBdEnMemoria();
@@ -99,6 +99,66 @@ public class FixesEsperadosTests
 
         // bug actual: el catch marca Pagado. Tras el fix debe quedar Pendiente/Rechazado.
         pedido.Estado.Should().NotBe(EstadoPedido.Pagado);
+        pedido.Estado.Should().Be(EstadoPedido.Pendiente);
+        pedido.ReferenciaPago.Should().BeNull();
+        db.Productos.Single(p => p.Id == 1).Stock.Should().Be(10);
+    }
+
+    [Fact]
+    public void TICK205_CobroRechazado_NoDescuentaStockYMarcaRechazado()
+    {
+        using var db = NuevaBdEnMemoria();
+        db.Clientes.Add(new Cliente { Id = 1, Nombre = "Ana", Email = "ana@example.com" });
+        db.Productos.Add(new Producto { Id = 1, Nombre = "Producto", Precio = 50m, Stock = 10, Activo = true });
+        db.SaveChanges();
+
+        var pedido = NuevoServicio(db, new PasarelaRechaza()).CrearPedido(new CrearPedidoDto
+        {
+            ClienteId = 1,
+            Lineas = { new LineaPedidoDto { ProductoId = 1, Cantidad = 2 } }
+        });
+
+        pedido.Estado.Should().Be(EstadoPedido.Rechazado);
+        pedido.ReferenciaPago.Should().BeNull();
+        db.Productos.Single(p => p.Id == 1).Stock.Should().Be(10);
+    }
+
+    [Fact]
+    public void TICK205_CobroAprobadoSinReferencia_NoDejaPedidoPagado()
+    {
+        using var db = NuevaBdEnMemoria();
+        db.Clientes.Add(new Cliente { Id = 1, Nombre = "Ana", Email = "ana@example.com" });
+        db.Productos.Add(new Producto { Id = 1, Nombre = "Producto", Precio = 50m, Stock = 10, Activo = true });
+        db.SaveChanges();
+
+        var pedido = NuevoServicio(db, new PasarelaApruebaSinReferencia()).CrearPedido(new CrearPedidoDto
+        {
+            ClienteId = 1,
+            Lineas = { new LineaPedidoDto { ProductoId = 1, Cantidad = 1 } }
+        });
+
+        pedido.Estado.Should().Be(EstadoPedido.Pendiente);
+        pedido.ReferenciaPago.Should().BeNull();
+        db.Productos.Single(p => p.Id == 1).Stock.Should().Be(10);
+    }
+
+    [Fact]
+    public void TICK205_CobroAprobadoConReferencia_GuardaReferenciaYDescuentaStock()
+    {
+        using var db = NuevaBdEnMemoria();
+        db.Clientes.Add(new Cliente { Id = 1, Nombre = "Ana", Email = "ana@example.com" });
+        db.Productos.Add(new Producto { Id = 1, Nombre = "Producto", Precio = 50m, Stock = 10, Activo = true });
+        db.SaveChanges();
+
+        var pedido = NuevoServicio(db, new PasarelaAprueba()).CrearPedido(new CrearPedidoDto
+        {
+            ClienteId = 1,
+            Lineas = { new LineaPedidoDto { ProductoId = 1, Cantidad = 2 } }
+        });
+
+        pedido.Estado.Should().Be(EstadoPedido.Pagado);
+        pedido.ReferenciaPago.Should().Be("TEST-REF");
+        db.Productos.Single(p => p.Id == 1).Stock.Should().Be(8);
     }
 
     // ====================================================================
@@ -160,5 +220,17 @@ public class FixesEsperadosTests
     {
         public ResultadoCobro Cobrar(decimal monto, string descripcion)
             => throw new TimeoutException("Proveedor de pago caído (simulado).");
+    }
+
+    private sealed class PasarelaRechaza : IPasarelaPagoService
+    {
+        public ResultadoCobro Cobrar(decimal monto, string descripcion)
+            => new() { Aprobado = false, MotivoRechazo = "Fondos insuficientes" };
+    }
+
+    private sealed class PasarelaApruebaSinReferencia : IPasarelaPagoService
+    {
+        public ResultadoCobro Cobrar(decimal monto, string descripcion)
+            => new() { Aprobado = true, Referencia = null };
     }
 }

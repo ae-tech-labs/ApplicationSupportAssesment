@@ -42,6 +42,7 @@ public class Pedido
     public decimal Total { get; set; }
 
     public EstadoPedido Estado { get; set; } = EstadoPedido.Pendiente;
+    public string? ReferenciaPago { get; set; }
     public List<LineaPedido> Lineas { get; set; } = new();
 }
 
