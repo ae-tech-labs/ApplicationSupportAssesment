@@ -1,3 +1,4 @@
+using System.Data.Common;
 using FluentAssertions;
 using MercadoVerde.Application.Abstractions;
 using MercadoVerde.Application.Dtos;
@@ -6,6 +7,7 @@ using MercadoVerde.Domain;
 using MercadoVerde.Infrastructure.Data;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace MercadoVerde.Application.UnitTests;
 
@@ -284,6 +286,92 @@ public class FixesEsperadosTests
     }
 
     // ====================================================================
+    // TICK-204 — El reporte de ventas debe ejecutarse en una sola consulta (sin N+1)
+    // ====================================================================
+    [Fact]
+    public void TICK204_ReporteVentas_EjecutaUnaSolaConsultaSinNMasUno()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+
+        var contador = new ContadorConsultasInterceptor();
+        var options = new DbContextOptionsBuilder<TiendaDbContext>()
+            .UseSqlite(conn)
+            .AddInterceptors(contador)
+            .Options;
+
+        var fechaBase = new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc);
+        using (var setupDb = new TiendaDbContext(options))
+        {
+            setupDb.Database.EnsureCreated();
+            var ana = new Cliente { Nombre = "Ana López", Email = "ana@example.com" };
+            var bruno = new Cliente { Nombre = "Bruno Díaz", Email = null };
+            var producto = new Producto { Nombre = "Mouse", Precio = 15.50m, Stock = 100, Activo = true };
+            setupDb.Clientes.AddRange(ana, bruno);
+            setupDb.Productos.Add(producto);
+            setupDb.SaveChanges();
+
+            for (var i = 0; i < 25; i++)
+            {
+                setupDb.Pedidos.Add(new Pedido
+                {
+                    ClienteId = i % 2 == 0 ? ana.Id : bruno.Id,
+                    FechaUtc = fechaBase.AddHours(i),
+                    Subtotal = 31.00m,
+                    Impuesto = 4.03m,
+                    Total = 35.03m,
+                    Estado = EstadoPedido.Pagado,
+                    Lineas =
+                    {
+                        new LineaPedido { ProductoId = producto.Id, Cantidad = 2, PrecioUnitario = 15.50m },
+                        new LineaPedido { ProductoId = producto.Id, Cantidad = 1, PrecioUnitario = 15.50m }
+                    }
+                });
+            }
+
+            // Pedido fuera de rango (no debe aparecer)
+            setupDb.Pedidos.Add(new Pedido
+            {
+                ClienteId = ana.Id,
+                FechaUtc = fechaBase.AddMonths(-2),
+                Total = 99.00m,
+                Estado = EstadoPedido.Pagado
+            });
+            setupDb.SaveChanges();
+        }
+
+        contador.Reiniciar();
+
+        using var queryDb = new TiendaDbContext(options);
+        var reporte = new ReporteService(queryDb);
+        var filas = reporte.GenerarReporteVentas(fechaBase.AddDays(-1), fechaBase.AddDays(5));
+
+        filas.Should().HaveCount(25);
+        filas.Should().AllSatisfy(f =>
+        {
+            f.CantidadArticulos.Should().Be(3);
+            f.Total.Should().Be(35.03m);
+            f.Cliente.Should().BeOneOf("Ana López", "Bruno Díaz");
+        });
+
+        // Antes: 1 + 2*25 = 51 consultas. Después: exactamente 1 consulta SQL.
+        contador.ComandosEjecutados.Should().Be(1);
+    }
+
+    [Fact]
+    public void TICK204_ReporteVentas_RangoInvertido_LanzaArgumentException()
+    {
+        using var db = NuevaBdEnMemoria();
+        var reporte = new ReporteService(db);
+
+        var act = () => reporte.GenerarReporteVentas(
+            new DateTime(2026, 6, 10, 0, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    // ====================================================================
     // TICK-205 — Si el cobro falla, el pedido NO puede quedar "Pagado"
     // ====================================================================
     [Fact]
@@ -442,5 +530,20 @@ public class FixesEsperadosTests
         private readonly DateTimeOffset _ahoraUtc;
         public RelojFijoProvider(DateTimeOffset ahoraUtc) => _ahoraUtc = ahoraUtc;
         public override DateTimeOffset GetUtcNow() => _ahoraUtc;
+    }
+
+    private sealed class ContadorConsultasInterceptor : DbCommandInterceptor
+    {
+        public int ComandosEjecutados { get; private set; }
+        public void Reiniciar() => ComandosEjecutados = 0;
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            ComandosEjecutados++;
+            return base.ReaderExecuting(command, eventData, result);
+        }
     }
 }

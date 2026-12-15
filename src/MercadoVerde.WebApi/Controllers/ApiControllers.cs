@@ -72,6 +72,16 @@ public class ReportesController : ControllerBase
     [HttpGet("ventas")]
     public IActionResult Ventas([FromQuery] DateTime desde, [FromQuery] DateTime hasta)
     {
-        return Ok(_reportes.GenerarReporteVentas(desde, hasta));
+        try
+        {
+            return Ok(_reportes.GenerarReporteVentas(desde, hasta));
+        }
+        catch (ArgumentException ex)
+        {
+            return Problem(
+                title: "Rango de fechas inválido",
+                detail: ex.Message,
+                statusCode: StatusCodes.Status400BadRequest);
+        }
     }
 }

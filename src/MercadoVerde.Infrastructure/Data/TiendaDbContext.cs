@@ -72,6 +72,7 @@ public class TiendaDbContext : DbContext, ITiendaDbContext
             entity.Property(p => p.Descuento).HasColumnType("decimal(18,2)");
             entity.Property(p => p.Impuesto).HasColumnType("decimal(18,2)");
             entity.Property(p => p.Total).HasColumnType("decimal(18,2)");
+            entity.HasIndex(p => p.FechaUtc).HasDatabaseName("IX_Pedidos_FechaUtc");
         });
         modelBuilder.Entity<LineaPedido>()
             .Property(l => l.PrecioUnitario)

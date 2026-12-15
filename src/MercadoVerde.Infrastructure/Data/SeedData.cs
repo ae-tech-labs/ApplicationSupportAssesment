@@ -26,6 +26,8 @@ public static class SeedData
                     END IF;
                 END $$;
                 """);
+            db.Database.ExecuteSqlRaw(
+                "CREATE INDEX IF NOT EXISTS \"IX_Pedidos_FechaUtc\" ON \"Pedidos\" (\"FechaUtc\");");
         }
 
         if (db.Productos.Any()) return;
