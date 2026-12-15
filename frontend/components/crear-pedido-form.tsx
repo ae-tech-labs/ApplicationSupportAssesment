@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
 import { crearPedido } from "@/lib/api";
@@ -42,6 +42,7 @@ export function CrearPedidoForm() {
   ]);
   const [pedido, setPedido] = useState<Pedido | null>(null);
   const [enviando, setEnviando] = useState(false);
+  const enviandoRef = useRef(false);
 
   function agregarLinea() {
     setLineas([...lineas, { productoId: 1, cantidad: 1, precioUnitario: 25.0 }]);
@@ -67,17 +68,23 @@ export function CrearPedidoForm() {
   );
 
   async function enviar() {
+    if (enviandoRef.current) return;
+    enviandoRef.current = true;
     setEnviando(true);
-    const creado = await crearPedido({
-      ClienteId: Number(clienteId),
-      CodigoCupon: codigoCupon || null,
-      Lineas: lineas.map((l) => ({
-        ProductoId: l.productoId,
-        Cantidad: l.cantidad,
-      })),
-    });
-    setPedido(creado);
-    setEnviando(false);
+    try {
+      const creado = await crearPedido({
+        ClienteId: Number(clienteId),
+        CodigoCupon: codigoCupon || null,
+        Lineas: lineas.map((l) => ({
+          ProductoId: l.productoId,
+          Cantidad: l.cantidad,
+        })),
+      });
+      setPedido(creado);
+    } finally {
+      enviandoRef.current = false;
+      setEnviando(false);
+    }
   }
 
   return (
@@ -187,7 +194,14 @@ export function CrearPedidoForm() {
             </div>
           </div>
 
-          <Button onClick={enviar}>Confirmar y cobrar pedido</Button>
+          <Button
+            type="button"
+            onClick={enviar}
+            disabled={enviando}
+            aria-busy={enviando}
+          >
+            {enviando ? "Confirmando y cobrando…" : "Confirmar y cobrar pedido"}
+          </Button>
         </CardContent>
       </Card>
 
