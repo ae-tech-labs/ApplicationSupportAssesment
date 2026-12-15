@@ -32,8 +32,32 @@ public class PedidosController : ControllerBase
     [HttpPost]
     public IActionResult Crear([FromBody] CrearPedidoDto dto)
     {
-        var pedido = _pedidos.CrearPedido(dto);
-        return Ok(pedido);
+        try
+        {
+            var pedido = _pedidos.CrearPedido(dto);
+            return Ok(pedido);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.StartsWith("Stock insuficiente", StringComparison.OrdinalIgnoreCase))
+        {
+            return Problem(
+                title: "Stock insuficiente",
+                detail: ex.Message,
+                statusCode: StatusCodes.Status409Conflict);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Problem(
+                title: "Solicitud de pedido inválida",
+                detail: ex.Message,
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+        catch (ArgumentException ex)
+        {
+            return Problem(
+                title: "Solicitud de pedido inválida",
+                detail: ex.Message,
+                statusCode: StatusCodes.Status400BadRequest);
+        }
     }
 }
 

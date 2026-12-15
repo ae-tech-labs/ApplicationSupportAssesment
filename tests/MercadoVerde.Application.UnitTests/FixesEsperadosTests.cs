@@ -210,9 +210,9 @@ public class FixesEsperadosTests
     }
 
     // ====================================================================
-    // TICK-203 — Un cupón inexistente no debe reventar con NullReference (500)
+    // TICK-203 — Un cupón inexistente o cliente sin email no deben reventar con NullReference (500)
     // ====================================================================
-    [Fact(Skip = "Esperando fix de TICK-203: un código de cupón inexistente no debe lanzar NullReferenceException.")]
+    [Fact]
     public void TICK203_CuponInexistente_NoLanzaNullReference()
     {
         using var db = NuevaBdEnMemoria();
@@ -220,7 +220,8 @@ public class FixesEsperadosTests
         db.Productos.Add(new Producto { Id = 1, Nombre = "Producto", Precio = 50m, Stock = 10, Activo = true });
         db.SaveChanges();
 
-        var act = () => NuevoServicio(db, new PasarelaAprueba()).CrearPedido(new CrearPedidoDto
+        Pedido? pedido = null;
+        var act = () => pedido = NuevoServicio(db, new PasarelaAprueba()).CrearPedido(new CrearPedidoDto
         {
             ClienteId = 1,
             CodigoCupon = "PROMO50", // no existe en la base
@@ -230,6 +231,56 @@ public class FixesEsperadosTests
         // Aceptable: ignorar el cupón inválido (descuento 0) o un error de dominio
         // controlado. Lo que NO es aceptable es la NullReferenceException actual.
         act.Should().NotThrow<NullReferenceException>();
+        pedido.Should().NotBeNull();
+        pedido!.Descuento.Should().Be(0m);
+        pedido.CodigoCupon.Should().BeNull();
+        pedido.Estado.Should().Be(EstadoPedido.Pagado);
+    }
+
+    [Fact]
+    public void TICK203_ClienteSinEmail_NoLanzaNullReferenceAlCrearPedidoYComprobante()
+    {
+        using var db = NuevaBdEnMemoria();
+        db.Clientes.Add(new Cliente { Id = 2, Nombre = "Bruno Díaz", Email = null });
+        db.Productos.Add(new Producto { Id = 1, Nombre = "Audífonos", Precio = 25m, Stock = 5, Activo = true });
+        db.SaveChanges();
+
+        var servicio = NuevoServicio(db, new PasarelaAprueba());
+
+        Pedido? pedido = null;
+        var act = () => pedido = servicio.CrearPedido(new CrearPedidoDto
+        {
+            ClienteId = 2,
+            Lineas = { new LineaPedidoDto { ProductoId = 1, Cantidad = 1 } }
+        });
+
+        act.Should().NotThrow<NullReferenceException>();
+        pedido.Should().NotBeNull();
+        pedido!.Estado.Should().Be(EstadoPedido.Pagado);
+
+        var comprobante = servicio.GenerarLineaComprobante(pedido);
+        comprobante.Should().Contain("Bruno Díaz").And.Contain("sin email");
+    }
+
+    [Fact]
+    public void TICK203_PedidoSinLineasOProductoInactivo_LanzaErrorDeDominio()
+    {
+        using var db = NuevaBdEnMemoria();
+        db.Clientes.Add(new Cliente { Id = 1, Nombre = "Ana", Email = "ana@example.com" });
+        db.Productos.Add(new Producto { Id = 1, Nombre = "Descontinuado", Precio = 10m, Stock = 5, Activo = false });
+        db.SaveChanges();
+
+        var servicio = NuevoServicio(db, new PasarelaAprueba());
+
+        var sinLineas = () => servicio.CrearPedido(new CrearPedidoDto { ClienteId = 1 });
+        var productoInactivo = () => servicio.CrearPedido(new CrearPedidoDto
+        {
+            ClienteId = 1,
+            Lineas = { new LineaPedidoDto { ProductoId = 1, Cantidad = 1 } }
+        });
+
+        sinLineas.Should().Throw<InvalidOperationException>();
+        productoInactivo.Should().Throw<InvalidOperationException>();
     }
 
     // ====================================================================

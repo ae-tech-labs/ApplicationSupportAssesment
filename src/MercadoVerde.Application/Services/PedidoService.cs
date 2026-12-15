@@ -33,6 +33,11 @@ public class PedidoService
 
     public Pedido CrearPedido(CrearPedidoDto dto)
     {
+        ArgumentNullException.ThrowIfNull(dto);
+
+        if (dto.Lineas == null || dto.Lineas.Count == 0)
+            throw new InvalidOperationException("El pedido debe incluir al menos una línea.");
+
         var cliente = _db.Clientes.FirstOrDefault(c => c.Id == dto.ClienteId);
         if (cliente == null)
             throw new InvalidOperationException("Cliente no encontrado.");
@@ -43,7 +48,6 @@ public class PedidoService
         {
             ClienteId = cliente.Id,
             FechaUtc = ahoraUtc,
-            CodigoCupon = dto.CodigoCupon,
             Estado = EstadoPedido.Pendiente
         };
 
@@ -58,6 +62,8 @@ public class PedidoService
             var producto = _db.Productos.FirstOrDefault(p => p.Id == l.ProductoId);
             if (producto == null)
                 throw new InvalidOperationException($"Producto {l.ProductoId} no existe.");
+            if (!producto.Activo)
+                throw new InvalidOperationException($"El producto {producto.Nombre} no está disponible.");
 
             if (cantidadesPorProducto.TryGetValue(producto.Id, out var acumulado))
                 cantidadesPorProducto[producto.Id] = (producto, acumulado.CantidadTotal + l.Cantidad);
@@ -88,11 +94,25 @@ public class PedidoService
         decimal descuento = 0m;
         if (!string.IsNullOrWhiteSpace(dto.CodigoCupon))
         {
-            var cupon = _db.Cupones.FirstOrDefault(c => c.Codigo == dto.CodigoCupon);
+            var codigoNormalizado = dto.CodigoCupon.Trim();
+            var codigoLower = codigoNormalizado.ToLower();
+            var cupon = _db.Cupones.FirstOrDefault(c => c.Codigo.ToLower() == codigoLower);
 
-            // Validar vigencia del cupón siempre en UTC (FechaExpiracionUtc está en UTC).
-            if (cupon.FechaExpiracionUtc >= ahoraUtc && cupon.Activo)
+            if (cupon == null)
             {
+                _logger.LogWarning(
+                    "Cupón '{CodigoCupon}' no existe en el catálogo (cliente={ClienteId}); el pedido continúa sin descuento.",
+                    codigoNormalizado, cliente.Id);
+            }
+            else if (!cupon.Activo || cupon.FechaExpiracionUtc < ahoraUtc)
+            {
+                _logger.LogInformation(
+                    "Cupón '{CodigoCupon}' no vigente o inactivo (activo={Activo}, expiraUtc={ExpiraUtc}, ahoraUtc={AhoraUtc}); el pedido continúa sin descuento.",
+                    cupon.Codigo, cupon.Activo, cupon.FechaExpiracionUtc, ahoraUtc);
+            }
+            else
+            {
+                pedido.CodigoCupon = cupon.Codigo;
                 descuento = Math.Round(
                     subtotal * (cupon.PorcentajeDescuento / 100m),
                     2,
@@ -187,7 +207,25 @@ public class PedidoService
     // Envía el comprobante por correo. El email del cliente puede no estar registrado.
     public string GenerarLineaComprobante(Pedido pedido)
     {
+        ArgumentNullException.ThrowIfNull(pedido);
+
         var cliente = _db.Clientes.FirstOrDefault(c => c.Id == pedido.ClienteId);
-        return $"Comprobante para {cliente.Email.ToUpper()} - Total: {pedido.Total:C}";
+        if (cliente == null)
+        {
+            _logger.LogWarning(
+                "No se encontró el cliente {ClienteId} al generar comprobante del pedido {PedidoId}.",
+                pedido.ClienteId, pedido.Id);
+            return $"Comprobante para (cliente desconocido) - Total: {pedido.Total:C}";
+        }
+
+        if (string.IsNullOrWhiteSpace(cliente.Email))
+        {
+            _logger.LogInformation(
+                "Cliente {ClienteId} ({Nombre}) no tiene email registrado; se omite el envío por correo.",
+                cliente.Id, cliente.Nombre);
+            return $"Comprobante para {cliente.Nombre} (sin email) - Total: {pedido.Total:C}";
+        }
+
+        return $"Comprobante para {cliente.Email.Trim().ToUpperInvariant()} - Total: {pedido.Total:C}";
     }
 }
