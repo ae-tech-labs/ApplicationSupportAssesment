@@ -14,7 +14,7 @@ public class ProductosController : ControllerBase
 
     // GET /api/productos/buscar?termino=mouse
     [HttpGet("buscar")]
-    public IActionResult Buscar([FromQuery] string termino)
+    public IActionResult Buscar([FromQuery] string? termino)
     {
         var resultado = _repo.BuscarPorNombre(termino ?? string.Empty);
         return Ok(resultado);

@@ -103,9 +103,9 @@ public class FixesEsperadosTests
 
     // ====================================================================
     // TICK-206 — El buscador no debe ser vulnerable a inyección SQL
-    // (usa SQLite real en memoria porque el repo usa FromSqlRaw)
+    // (usa SQLite real en memoria porque el repo usa consultas sobre BD real)
     // ====================================================================
-    [Fact(Skip = "Esperando fix de TICK-206: la búsqueda debe parametrizarse (sin inyección SQL).")]
+    [Fact]
     public void TICK206_Buscador_NoPermiteInyeccionNiRompeConComilla()
     {
         using var conn = new SqliteConnection("DataSource=:memory:");
@@ -124,6 +124,28 @@ public class FixesEsperadosTests
 
         // (b) un payload de inyección no debe devolver todo el catálogo (bug actual: lo devuelve)
         repo.BuscarPorNombre("' OR 1=1 --").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TICK206_Buscador_EncuentraProductosSinAcentosYIgnoraInactivos()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        var options = new DbContextOptionsBuilder<TiendaDbContext>().UseSqlite(conn).Options;
+        using var db = new TiendaDbContext(options);
+        db.Database.EnsureCreated();
+        db.Productos.AddRange(
+            new Producto { Nombre = "Audífonos Bluetooth", Precio = 25m, Stock = 5, Activo = true },
+            new Producto { Nombre = "Teclado Mecánico", Precio = 49.90m, Stock = 3, Activo = true },
+            new Producto { Nombre = "Audífonos Descontinuados", Precio = 15m, Stock = 0, Activo = false }
+        );
+        db.SaveChanges();
+
+        var repo = new ProductoRepository(db);
+
+        repo.BuscarPorNombre("audifonos").Should().ContainSingle(p => p.Nombre == "Audífonos Bluetooth");
+        repo.BuscarPorNombre("AUDÍFONOS").Should().ContainSingle(p => p.Nombre == "Audífonos Bluetooth");
+        repo.BuscarPorNombre("mecanico").Should().ContainSingle(p => p.Nombre == "Teclado Mecánico");
     }
 
     // ---------- pasarelas de prueba ----------
