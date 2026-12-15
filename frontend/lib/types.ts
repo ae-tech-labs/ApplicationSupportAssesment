@@ -36,9 +36,12 @@ export interface Pedido {
   CodigoCupon?: string | null;
   Subtotal: number;
   Descuento: number;
+  TopeDescuentoAplicado?: boolean;
+  ObservacionDescuento?: string | null;
   Impuesto: number;
   Total: number;
   Estado: EstadoPedido | number;
+  ReferenciaPago?: string | null;
   Lineas: LineaPedido[];
 }
 

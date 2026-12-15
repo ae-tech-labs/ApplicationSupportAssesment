@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Console;
 using MercadoVerde.Application.Abstractions;
 using MercadoVerde.Application.Services;
 using MercadoVerde.Infrastructure.Data;
 using MercadoVerde.Infrastructure.Payments;
+using MercadoVerde.WebApi.Middleware;
 
 // Compatibilidad de fechas: trata los DateTime sin distinción de Kind como
 // 'timestamp without time zone' (comportamiento clásico). Evita excepciones de
@@ -18,12 +20,23 @@ builder.Services.AddControllers()
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
+// Incluir scopes (CorrelationId) y timestamp en los logs de consola para trazabilidad.
+builder.Services.Configure<SimpleConsoleFormatterOptions>(o =>
+{
+    o.IncludeScopes = true;
+    o.SingleLine = true;
+    o.TimestampFormat = "yyyy-MM-dd HH:mm:ss.fff ";
+});
+
 // ---- CORS: el panel de soporte (frontend) corre en otro origen ----
 // El origen permitido es configurable (Cors:AllowedOrigin / env Cors__AllowedOrigin)
 // para que docker compose lo mantenga en sincronía con el puerto del panel.
 var corsOrigin = builder.Configuration["Cors:AllowedOrigin"] ?? "http://localhost:3000";
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
-    p.WithOrigins(corsOrigin).AllowAnyHeader().AllowAnyMethod()));
+    p.WithOrigins(corsOrigin)
+        .AllowAnyHeader()
+        .AllowAnyMethod()
+        .WithExposedHeaders(CorrelationIdMiddleware.HeaderName)));
 
 // ---- Infraestructura: base de datos PostgreSQL ----
 // La cadena de conexión viene de configuración (ConnectionStrings:Default) o de
@@ -50,6 +63,7 @@ using (var scope = app.Services.CreateScope())
     SeedData.Inicializar(db);
 }
 
+app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseSwagger();
 app.UseSwaggerUI();
 app.UseCors();

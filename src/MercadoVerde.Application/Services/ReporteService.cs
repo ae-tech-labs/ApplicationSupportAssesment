@@ -1,4 +1,5 @@
 using System.Linq;
+using Microsoft.EntityFrameworkCore;
 using MercadoVerde.Application.Abstractions;
 
 namespace MercadoVerde.Application.Services;
@@ -20,31 +21,25 @@ public class ReporteService
         public decimal Total { get; set; }
     }
 
-    // Genera el reporte de ventas de un rango de fechas.
-    // En producción la tabla Pedidos tiene cientos de miles de filas.
+    // Genera el reporte de ventas de un rango de fechas en una única consulta proyectada
+    // sin tracking (evita el problema N+1 sobre cientos de miles de filas).
     public List<FilaReporte> GenerarReporteVentas(DateTime desdeUtc, DateTime hastaUtc)
     {
-        var pedidos = _db.Pedidos
+        if (desdeUtc > hastaUtc)
+            throw new ArgumentException("La fecha 'desde' no puede ser posterior a 'hasta'.");
+
+        return _db.Pedidos
+            .AsNoTracking()
             .Where(p => p.FechaUtc >= desdeUtc && p.FechaUtc <= hastaUtc)
-            .ToList();
-
-        var filas = new List<FilaReporte>();
-        foreach (var pedido in pedidos)
-        {
-            // Por cada pedido se vuelve a la base de datos a traer sus líneas
-            // y el nombre del cliente.
-            var lineas = _db.LineasPedido.Where(l => l.PedidoId == pedido.Id).ToList();
-            var cliente = _db.Clientes.FirstOrDefault(c => c.Id == pedido.ClienteId);
-
-            filas.Add(new FilaReporte
+            .OrderByDescending(p => p.FechaUtc)
+            .ThenByDescending(p => p.Id)
+            .Select(p => new FilaReporte
             {
-                PedidoId = pedido.Id,
-                Cliente = cliente?.Nombre ?? "(desconocido)",
-                CantidadArticulos = lineas.Sum(l => l.Cantidad),
-                Total = pedido.Total
-            });
-        }
-
-        return filas;
+                PedidoId = p.Id,
+                Cliente = p.Cliente != null ? p.Cliente.Nombre : "(desconocido)",
+                CantidadArticulos = p.Lineas.Sum(l => (int?)l.Cantidad) ?? 0,
+                Total = p.Total
+            })
+            .ToList();
     }
 }
