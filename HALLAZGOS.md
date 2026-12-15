@@ -29,7 +29,9 @@
 
 ---
 
-## Parte 1 — Triage y priorización (Backend)
+## Parte 1 — Triage y priorización
+
+### Anexo A — Backend
 
 | Orden | Ticket | Severidad / Impacto | Urgencia | Contención inmediata | Escalo a |
 |-------|--------|---------------------|----------|----------------------|----------|
@@ -39,6 +41,20 @@
 | 4 | **TICK-202** | **Alta** · Financiero/contable: cobro excesivo de IVA en pedidos con cupón y desfase de 6 h en expiración de cupones. | **Alta** | Identificar pedidos con cupón aplicados para ajuste contable y verificar fechas de expiración activas considerando UTC. | Finanzas y Marketing. |
 | 5 | **TICK-203** | **Media-Alta** · Disponibilidad: HTTP 500 al comprar con cliente sin email o con código `PROMO50` no cargado en BD. | **Media-Alta** | Dar de alta el cupón `PROMO50` en tabla `Cupones` (si la campaña está aprobada) y registrar email temporal o canal alterno para clientes sin correo. | Marketing y Atención al Cliente. |
 | 6 | **TICK-204** | **Media** · Rendimiento: reporte de ventas tarda ~55 s y supera el timeout de 30 s del cliente. | **Media** | Solicitar a Finanzas consultar rangos cortos (semanales/mensuales) mientras se despliega la optimización e índice. | Finanzas. |
+
+### Anexo B — Frontend (Panel de soporte)
+
+| Orden | Ticket | Severidad / Impacto | Urgencia | Contención inmediata | Escalo a |
+|-------|--------|---------------------|----------|----------------------|----------|
+| 1 | **TICK-301** | **Crítica** · Seguridad: XSS reflejado y almacenado en buscador del panel interno; compromiso de sesión del agente. | **Inmediata** | Restringir acceso al panel a red interna, auditar nombres de productos en BD por HTML inyectado y advertir a agentes no abrir enlaces con parámetros sospechosos. | Seguridad de la Información / SecOps. |
+| 2 | **TICK-303** | **Alta** · Financiero/inventario: doble cobro y doble descuento de stock por clics repetidos al confirmar pedido. | **Inmediata** | Instruir a agentes hacer un solo clic y verificar pedidos recientes del cliente antes de reintentar; identificar pedidos duplicados para reverso. | Finanzas / Conciliación y Logística. |
+| 3 | **TICK-302** | **Alta** · Financiero/atención: subtotales con ruido de punto flotante y estimado distinto al total real cobrado por la API. | **Alta** | Indicar a agentes confirmar al cliente el monto devuelto tras la validación o usar tabla oficial mientras se alinea el estimador. | Finanzas y Atención al Cliente. |
+| 4 | **TICK-309** | **Media-Alta** · Integridad de entrada: permite confirmar pedidos con cantidades `0`, negativas o vacías (`NaN`). | **Media-Alta** | Validar visualmente que todas las cantidades sean enteros `>= 1` antes de enviar (respaldado por la validación ya activa en backend). | Atención al Cliente. |
+| 5 | **TICK-305** | **Media-Alta** · Observabilidad operativa: fallos HTTP/red se muestran como "0 resultados" o como pedido exitoso vacío. | **Media-Alta** | Verificar disponibilidad de API (`/swagger`) ante respuestas vacías inusuales hasta desplegar alertas de error en el panel. | Soporte Nivel 2 / Operaciones. |
+| 6 | **TICK-306** | **Media** · Integridad de reportes: se omiten las ventas del día `Hasta` por enviarse sin hora final en UTC. | **Media** | Como workaround temporal, seleccionar `Hasta = día siguiente` hasta desplegar el ajuste de fin de día local → UTC. | Finanzas. |
+| 7 | **TICK-307** | **Media** · Concurrencia UI / carga: peticiones por cada tecla sin cancelación pisan resultados con búsquedas anteriores. | **Media** | Indicar escribir el término completo y presionar Enter / botón de búsqueda si notan resultados desfasados. | Atención al Cliente. |
+| 8 | **TICK-304** | **Media** · Rendimiento cliente: renderizado DOM sin paginar congela la pestaña en rangos con decenas de miles de filas. | **Media** | Acotar consultas del panel a rangos diarios/semanales mientras se incorpora paginación/virtualización en la tabla. | Finanzas. |
+| 9 | **TICK-308** | **Baja-Media** · Operación logística: badge en verde con 1–2 unidades induce a prometer stock crítico. | **Baja-Media** | Instruir revisar el número exacto del badge antes de comprometer entrega en artículos con `<= 2` unidades. | Logística y Atención al Cliente. |
 
 ---
 
@@ -166,3 +182,75 @@
 
 ### 2. Mensaje al área de negocio
 > Detectamos que, cuando el proveedor externo de pagos tardaba en responder, el sistema confirmaba erróneamente el pedido como pagado y reservaba el inventario aunque el cobro no se hubiera concretado. Ya desplegamos la corrección: ahora ningún pedido se marca como pagado ni descuenta stock sin contar con la confirmación y el número de referencia del proveedor. A partir de este momento, si la pasarela presenta intermitencias, el pedido quedará en estado **Pendiente** sin afectar inventario, y compartimos con Conciliación el criterio para identificar los pedidos previos sin referencia.
+
+---
+
+## Parte 6 — Correcciones y hallazgos (Frontend)
+
+### TICK-301 — Eliminación de XSS en buscador e higiene de enlaces externos · commit `1a214cc`
+- **Síntoma:** Ingresar HTML/JS en la caja de búsqueda (ej. `<img src=x onerror=alert(1)>`) o recibir un nombre de producto con etiquetas ejecutaba script en el navegador. Adicionalmente, el enlace externo del footer usaba `target="_blank"` sin protección `rel`.
+- **Causa raíz:** `frontend/components/buscador-productos.tsx:77,91` inyectaba `termino` y `p.Nombre` mediante `dangerouslySetInnerHTML`, y `frontend/app/layout.tsx:28-32` omitía `rel="noopener noreferrer"`.
+- **Corrección:**
+  - **Antes:** `dangerouslySetInnerHTML={{ __html: ... }}` en el resumen y en el nombre del producto; `<a target="_blank">` sin `rel`.
+  - **Después:** Renderizado directo con nodos JSX (`{termino}` / `{p.Nombre}`) escapados automáticamente por React y `rel="noopener noreferrer"` en el enlace externo de `RootLayout`.
+  - **Por qué es correcta:** Neutraliza cualquier payload XSS tanto de entrada del usuario como proveniente de datos almacenados y previene *reverse tabnabbing*.
+- **Regresiones / efectos colaterales:** Ninguna.
+
+### TICK-303 — Prevención de doble envío al confirmar pedido · commit `28f4ec1`
+- **Síntoma:** Hacer doble clic rápido o volver a pulsar el botón mientras la petición estaba en vuelo creaba pedidos duplicados y descontaba inventario dos veces.
+- **Causa raíz:** `frontend/components/crear-pedido-form.tsx:69-81,190` no pasaba `disabled={enviando}` al botón, carecía de guarda síncrona contra clics en el mismo ciclo de render y no liberaba `enviando` en un bloque `finally`.
+- **Corrección:**
+  - **Antes:** `setEnviando(true)` sin bloquear el botón ni proteger reentradas síncronas.
+  - **Después:** Guarda inmediata con `useRef(false)` (`enviandoRef`), liberación garantizada en `finally`, `disabled={enviando}`, `aria-busy={enviando}` y texto de estado `"Confirmando y cobrando…"`.
+  - **Por qué es correcta:** `useRef` bloquea un segundo clic síncrono antes de que React procese el re-render, `disabled` bloquea interacciones posteriores mientras dura la llamada HTTP y `finally` evita que el formulario quede bloqueado si ocurre un error.
+- **Regresiones / efectos colaterales:** Ninguna.
+
+### TICK-302 — Redondeo, formato de moneda y alineación del cálculo estimado · commit `a3689a4`
+- **Síntoma:** El subtotal por línea mostraba decimales flotantes sin formato (`149.70000000000002`), el total estimado difería del total cobrado por el backend cuando había cupón y el badge de estado mostraba números (`1`, `2`) en vez de texto.
+- **Causa raíz:** `frontend/components/crear-pedido-form.tsx:161` imprimía `linea.precioUnitario * linea.cantidad` crudo; `frontend/lib/money.ts:25-33` calculaba el IVA sobre `subtotal` en lugar de `subtotal - descuento`, sin redondeo al centavo ni tope de \$15.00; y el enum `EstadoPedido` llega como entero desde la API.
+- **Corrección:**
+  - **Antes:** `impuesto = subtotal * TASA_IMPUESTO` en coma flotante sin tope y `monto.toFixed(2)` sin protección ante `NaN`/`-0`.
+  - **Después:** En `frontend/lib/money.ts` se implementó `redondearMoneda` (*half away from zero*, equivalente a `MidpointRounding.AwayFromZero` de .NET), `calcularSubtotalLinea`, `calcularResumenEstimado` con IVA sobre `subtotal - descuento` y tope `TOPE_MAXIMO_DESCUENTO = 15.0`, y `formatearMoneda` con `Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })`. En `CrearPedidoForm` se formatearon las líneas, se añadió el desglose completo del estimado y se mapearon las etiquetas legibles de `EstadoPedido`, `ObservacionDescuento` y `ReferenciaPago`.
+  - **Por qué es correcta:** Garantiza paridad exacta al centavo entre la previsualización del panel y el cobro real en `PedidoService`.
+- **Regresiones / efectos colaterales:** `Intl.NumberFormat("en-US")` añade separador de miles en montos `>= $1,000.00` (ej. `$1,250.00`), mejorando legibilidad sin alterar cálculos.
+
+### TICK-309 — Validación de cantidades, entradas, `key` estable y accesibilidad · commit `a382a9a`
+- **Síntoma:** El formulario permitía enviar cantidades en `0`, negativas o vacías (`NaN`), IDs de cliente inválidos o porcentajes fuera de rango, además de usar `key={index}` en una lista editable y carecer de asociaciones `Label`/`aria-label`.
+- **Causa raíz:** `frontend/components/crear-pedido-form.tsx:125,148-158` usaba `parseInt(e.target.value)` sin validar `>= 1` ni deshabilitar el envío, e indexaba las filas por posición del arreglo.
+- **Corrección:**
+  - **Antes:** `parseInt(e.target.value)` directo al estado numérico, sin bloqueo de envío y `key={index}`.
+  - **Después:** Validación estricta de enteros positivos (`>= 1`) para `clienteId` y `cantidad` de cada línea, rango `[0, 100]` para porcentaje estimado, bloqueo de eliminación cuando queda 1 sola línea, alerta `role="alert"` con deshabilitación del botón si el formulario es inválido, `id` incremental estable por línea (`key={linea.id}`) y atributos `htmlFor` / `aria-label` / `aria-invalid`.
+  - **Por qué es correcta:** Impide que lleguen cargas inválidas desde la UI, evita anomalías de reconciliación DOM en React al borrar filas intermedias y mejora accesibilidad por teclado/lectores de pantalla.
+- **Regresiones / efectos colaterales:** Ninguna.
+
+### TICK-305 — Visibilidad de errores de API/red, `X-Correlation-Id` y codificación de URLs · commit `8985ee8`
+- **Síntoma:** Si la API estaba caída o devolvía HTTP 4xx/500, buscador y reportes mostraban silenciosamente `0` resultados, y crear pedido renderizaba una tarjeta `Pedido #undefined` como si hubiera tenido éxito. Además, caracteres como `&` o `#` en búsquedas rompían la query string.
+- **Causa raíz:** `frontend/lib/api.ts:11-43` no verificaba `res.ok`, retornaba `[]` en `catch` y concatenaba parámetros en la URL sin codificar.
+- **Corrección:**
+  - **Antes:** `catch { return []; }` sin revisar `res.ok` ni codificar query params.
+  - **Después:** Clase `ApiError` y helper `peticionJson<T>` en `frontend/lib/api.ts` que valida `res.ok`, extrae `detail`/`title` de `ProblemDetails`, lee el header `X-Correlation-Id` para mostrar el `ID de rastreo`, maneja errores de red (respetando `AbortError`) y codifica parámetros con `encodeURIComponent` / `URLSearchParams`. Se agregaron alertas `role="alert"` en `BuscadorProductos`, `CrearPedidoForm` y `ReporteVentas` separando errores de estados vacíos legítimos.
+  - **Por qué es correcta:** Hace visible cualquier falla al agente con un código de rastreo directo para correlacionar con los logs del contenedor `api`.
+- **Regresiones / efectos colaterales:** Los llamadores de `buscarProductos` y `obtenerReporteVentas` ahora deben manejar promesas rechazadas (actualizado en los 3 componentes).
+
+### TICK-306 — Rango completo del último día en UTC en reporte de ventas · commit `51ecf6e`
+- **Síntoma:** Al consultar ventas con `Hasta = fecha`, los pedidos realizados durante ese mismo día no aparecían en el reporte.
+- **Causa raíz:** `frontend/components/reporte-ventas.tsx:28-36` enviaba `YYYY-MM-DD` sin hora; el backend lo interpretaba como `00:00:00` (excluyendo todo el día `Hasta`) y no convertía el inicio/fin del día local del usuario a los instantes UTC guardados en `Pedidos.FechaUtc`.
+- **Corrección:**
+  - **Antes:** Envío directo de `desde` y `hasta` como `YYYY-MM-DD` sin validación de rango.
+  - **Después:** `construirLimiteDiaUtc` construye `00:00:00.000` (inicio) y `23:59:59.999` (fin) en hora local del navegador, valida fechas reales y las transforma a su instante UTC exacto (`YYYY-MM-DDTHH:mm:ss.sss`, sin sufijo `Z` para evitar reconversión a hora local en el model binder `DateTime` de ASP.NET Core), inicializando `Hasta` en la fecha local actual y validando `desde <= hasta`.
+  - **Por qué es correcta:** Cubre las 24 horas completas del día local seleccionado contra `Pedidos.FechaUtc`.
+- **Regresiones / efectos colaterales:** Los límites de día se calculan según la zona horaria del navegador del agente (consistente con su calendario local).
+
+### TICK-307 — Debounce y cancelación con `AbortController` en buscador · commit `bc659d8`
+- **Síntoma:** Escribir rápido disparaba una petición HTTP por tecla y respuestas lentas de términos anteriores pisaban los resultados del texto actual.
+- **Causa raíz:** `frontend/components/buscador-productos.tsx:28-40` ejecutaba `buscarProductos` inmediatamente en `useEffect([termino])` sin *debounce*, sin `AbortController` y sin descartar respuestas obsoletas.
+- **Corrección:**
+  - **Antes:** `fetch` inmediato en cada cambio de `termino` sin limpieza.
+  - **Después:** *Debounce* de `300 ms` al teclear, cancelación inmediata de peticiones previas con `AbortController` más contador monotónico `solicitudIdRef`, ejecución inmediata al presionar `Enter` o botón de búsqueda, sincronización de `terminoMostrado` y `aria-label` accesibles.
+  - **Por qué es correcta:** Reduce drásticamente las llamadas a la API y garantiza que ninguna respuesta tardía sobrescriba el estado más reciente.
+- **Regresiones / efectos colaterales:** Al escribir existe una espera intencional de `300 ms` antes de consultar (salvo al presionar `Enter` o el botón).
+
+### Hallazgos adicionales de Frontend documentados (pendientes de implementación)
+- **TICK-304 (Rendimiento DOM en `ReporteVentas`):** `frontend/components/reporte-ventas.tsx` renderiza `filas.map(...)` completo en el DOM de una sola vez y usa `key={index}`. Con decenas o cientos de miles de registros congela el hilo principal del navegador; se recomienda paginación en cliente (ej. 50–100 filas por página, o paginación servidor) y usar `key={fila.PedidoId}`.
+- **TICK-308 (Semáforo de stock bajo en `BuscadorProductos`):** `frontend/components/buscador-productos.tsx` usa `p.Stock > 0 ? "success" : "warning"`, pintando en verde productos con `1` o `2` unidades y en ámbar los agotados (`0`). Se recomienda tres niveles: `Stock === 0` (`destructive`, `"Agotado"`), `1 <= Stock <= 2` (`warning`, `"¡Últimas X unidades!"`) y `Stock > 2` (`success`, `"X en stock"`).
+- **Catálogo estático en formulario de pedidos:** `frontend/components/crear-pedido-form.tsx` usa una constante local `CATALOGO` para poblar el `<select>` de productos y precios unitarios; como mejora futura debería cargarse dinámicamente desde la API de catálogo.
