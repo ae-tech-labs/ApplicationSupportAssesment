@@ -15,6 +15,10 @@ public static class SeedData
             db.Database.ExecuteSqlRaw(
                 "ALTER TABLE \"Pedidos\" ADD COLUMN IF NOT EXISTS \"ReferenciaPago\" text;");
             db.Database.ExecuteSqlRaw(
+                "ALTER TABLE \"Pedidos\" ADD COLUMN IF NOT EXISTS \"TopeDescuentoAplicado\" boolean NOT NULL DEFAULT false;");
+            db.Database.ExecuteSqlRaw(
+                "ALTER TABLE \"Pedidos\" ADD COLUMN IF NOT EXISTS \"ObservacionDescuento\" text;");
+            db.Database.ExecuteSqlRaw(
                 """
                 DO $$
                 BEGIN

@@ -38,6 +38,8 @@ public class Pedido
 
     public decimal Subtotal { get; set; }
     public decimal Descuento { get; set; }
+    public bool TopeDescuentoAplicado { get; set; }
+    public string? ObservacionDescuento { get; set; }
     public decimal Impuesto { get; set; }
     public decimal Total { get; set; }
 

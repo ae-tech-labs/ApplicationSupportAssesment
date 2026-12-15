@@ -499,6 +499,59 @@ public class FixesEsperadosTests
         repo.BuscarPorNombre("mecanico").Should().ContainSingle(p => p.Nombre == "Teclado Mecánico");
     }
 
+    // ====================================================================
+    // PARTE 4 — Tope máximo de descuento ($15.00) por cupón con constancia
+    // ====================================================================
+    [Fact]
+    public void Parte4_CuponQueSuperaTope_Aplica15DolaresYDejaConstancia()
+    {
+        using var db = NuevaBdEnMemoria();
+        db.Clientes.Add(new Cliente { Id = 1, Nombre = "Ana", Email = "ana@example.com" });
+        db.Productos.Add(new Producto { Id = 4, Nombre = "Monitor 24\"", Precio = 200m, Stock = 5, Activo = true });
+        db.Cupones.Add(new Cupon
+        {
+            Id = 1,
+            Codigo = "BIENVENIDA10",
+            PorcentajeDescuento = 10m, // 10% de 200 = 20.00 > tope 15.00
+            FechaExpiracionUtc = DateTime.UtcNow.AddDays(30),
+            Activo = true
+        });
+        db.SaveChanges();
+
+        var pedido = NuevoServicio(db, new PasarelaAprueba()).CrearPedido(new CrearPedidoDto
+        {
+            ClienteId = 1,
+            CodigoCupon = "BIENVENIDA10",
+            Lineas = { new LineaPedidoDto { ProductoId = 4, Cantidad = 1 } }
+        });
+
+        // subtotal 200 · descuento topeado 15 · base 185 · IVA 185*0.13 = 24.05 · total 209.05
+        pedido.Subtotal.Should().Be(200.00m);
+        pedido.Descuento.Should().Be(15.00m);
+        pedido.Impuesto.Should().Be(24.05m);
+        pedido.Total.Should().Be(209.05m);
+        pedido.TopeDescuentoAplicado.Should().BeTrue();
+        pedido.ObservacionDescuento.Should().Contain("$15.00").And.Contain("$20.00").And.Contain("BIENVENIDA10");
+    }
+
+    [Fact]
+    public void Parte4_CuponIgualOInferiorAlTope_NoActivaConstanciaDeTope()
+    {
+        var exacto = PedidoService.CalcularDescuento(150m, 10m);
+        exacto.DescuentoAplicado.Should().Be(15.00m);
+        exacto.DescuentoCalculado.Should().Be(15.00m);
+        exacto.TopeAplicado.Should().BeFalse();
+
+        var menor = PedidoService.CalcularDescuento(100m, 10m);
+        menor.DescuentoAplicado.Should().Be(10.00m);
+        menor.TopeAplicado.Should().BeFalse();
+
+        var mayor = PedidoService.CalcularDescuento(180m, 50m);
+        mayor.DescuentoAplicado.Should().Be(15.00m);
+        mayor.DescuentoCalculado.Should().Be(90.00m);
+        mayor.TopeAplicado.Should().BeTrue();
+    }
+
     // ---------- pasarelas de prueba ----------
 
     private sealed class PasarelaAprueba : IPasarelaPagoService

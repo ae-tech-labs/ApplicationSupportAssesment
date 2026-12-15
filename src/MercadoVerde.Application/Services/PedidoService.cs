@@ -7,9 +7,15 @@ using MercadoVerde.Domain;
 
 namespace MercadoVerde.Application.Services;
 
+public readonly record struct ResultadoDescuento(
+    decimal DescuentoAplicado,
+    decimal DescuentoCalculado,
+    bool TopeAplicado);
+
 public class PedidoService
 {
     private const decimal TasaImpuesto = 0.13m; // IVA 13%
+    public const decimal TopeMaximoDescuento = 15.00m;
 
     private readonly ITiendaDbContext _db;
     private readonly InventarioService _inventario;
@@ -113,12 +119,28 @@ public class PedidoService
             else
             {
                 pedido.CodigoCupon = cupon.Codigo;
-                descuento = Math.Round(
-                    subtotal * (cupon.PorcentajeDescuento / 100m),
-                    2,
-                    MidpointRounding.AwayFromZero);
-                if (descuento > subtotal)
-                    descuento = subtotal;
+                var resultadoDescuento = CalcularDescuento(subtotal, cupon.PorcentajeDescuento);
+                descuento = resultadoDescuento.DescuentoAplicado;
+
+                if (resultadoDescuento.TopeAplicado)
+                {
+                    pedido.TopeDescuentoAplicado = true;
+                    pedido.ObservacionDescuento = string.Format(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        "Tope máximo de descuento (${0:0.00}) aplicado sobre cupón '{1}' (descuento calculado: ${2:0.00}).",
+                        TopeMaximoDescuento,
+                        cupon.Codigo,
+                        resultadoDescuento.DescuentoCalculado);
+
+                    _logger.LogInformation(
+                        "Tope de descuento aplicado: cliente={ClienteId} cupon={CodigoCupon} subtotal={Subtotal} descuentoCalculado={DescuentoCalculado} descuentoAplicado={DescuentoAplicado} tope={TopeMaximo}",
+                        cliente.Id,
+                        cupon.Codigo,
+                        subtotal,
+                        resultadoDescuento.DescuentoCalculado,
+                        descuento,
+                        TopeMaximoDescuento);
+                }
             }
         }
 
@@ -202,6 +224,29 @@ public class PedidoService
         _db.SaveChanges();
 
         return pedido;
+    }
+
+    /// <summary>
+    /// Calcula el descuento por cupón redondeado al centavo, aplicando el tope máximo
+    /// permitido por pedido (<see cref="TopeMaximoDescuento"/>) sin exceder el subtotal.
+    /// </summary>
+    public static ResultadoDescuento CalcularDescuento(decimal subtotal, decimal porcentajeDescuento)
+    {
+        if (subtotal <= 0m || porcentajeDescuento <= 0m)
+            return new ResultadoDescuento(0m, 0m, false);
+
+        var calculado = Math.Round(
+            subtotal * (porcentajeDescuento / 100m),
+            2,
+            MidpointRounding.AwayFromZero);
+
+        var topeAplicado = calculado > TopeMaximoDescuento;
+        var aplicado = topeAplicado ? TopeMaximoDescuento : calculado;
+
+        if (aplicado > subtotal)
+            aplicado = subtotal;
+
+        return new ResultadoDescuento(aplicado, calculado, topeAplicado);
     }
 
     // Envía el comprobante por correo. El email del cliente puede no estar registrado.
